@@ -18,9 +18,12 @@ arm prints flat and bends in the plane of the layers.
 The shell carries a cantilever button tab over SW1, a light pipe over D1 and the opening for
 the JST SH camera plug in its back wall.
 
+The floor carries a cold-shoe foot (ISO 518) underneath, so the box slides into the camera's
+accessory shoe.
+
 Parts: lid (the shell), base (the sliding floor) and light pipe (clear filament, glued into
-the lid). Print orientation: lid upside-down, base floor-down, light pipe head-down. No
-supports.
+the lid). Print orientation: lid upside-down, base floor-down on supports (build plate only:
+the plate overhangs the foot), light pipe head-down.
 
 Coordinate system: case coords, origin at the outer box's front-left-bottom corner.
 Board coords are the KiCad coords of ../kicad/openrz67-nrf.kicad_pcb (origin top-left of
@@ -121,6 +124,11 @@ led_collar_w = 0.87       # two perimeter lines
 low_part_h = 0.6          # D1 (0603 LED); R3 (0402) is lower
 conn_clr = 0.5            # around the connector body in the wall opening
 cell_mark_l, cell_mark_w, cell_mark_d = 10.0, 1.5, 0.4   # "+" debossed in the floor under the cell: its + side faces the floor
+# Cold-shoe foot (ISO 518) under the floor, sliding along case Y: the shoe on the RZ67's side
+# has its lips top and bottom, and the box keeps its plug-down rotation on it.
+shoe_w, shoe_l, shoe_t = 18.0, 18.0, 2.0   # foot plate: across the slide, along it, thickness
+shoe_neck_w, shoe_neck_h = 12.0, 1.5       # between the shoe's lips, and over them
+shoe_chamfer = 0.5                         # foot's bottom edges: lead-in, and no elephant foot
 # Lid text: debossed in the top, filled by an inlay part on filament 2 (make_3mf.py), as on
 # the ESP32 case (esp32/case/openrz67_case.py at tag esp32-final has the reasoning). Centred in X, and in Y
 # between the front edge chamfer and the LED seat. A rail runs from the left wall into the
@@ -350,6 +358,16 @@ base += latch_catch
 # "+" in the floor under the cell
 for dx, dy in ((cell_mark_l, cell_mark_w), (cell_mark_w, cell_mark_l)):
     base -= box(bx(cell_c[0]) - dx / 2, by(cell_c[1]) - dy / 2, floor_t - cell_mark_d, dx, dy, cell_mark_d + eps)
+# Cold-shoe foot, centred under the box
+shoe_x, shoe_y = outer_w / 2, outer_h / 2
+shoe_z0 = -(shoe_neck_h + shoe_t)
+neck = box(shoe_x - shoe_neck_w / 2, shoe_y - shoe_l / 2, -shoe_neck_h - eps, shoe_neck_w, shoe_l, shoe_neck_h + 2 * eps)
+check((base & box(shoe_x - shoe_neck_w / 2, shoe_y - shoe_l / 2, 0, shoe_neck_w, shoe_l, 0.05)).volume
+      > 0.99 * shoe_neck_w * shoe_l * 0.05, "shoe neck not fully under the floor plate")
+check(shoe_x + shoe_w / 2 <= latch_xa - latch_slot - latch_lean - 0.5, "shoe foot reaches under the latch arm")
+shoe_foot = box(shoe_x - shoe_w / 2, shoe_y - shoe_l / 2, shoe_z0, shoe_w, shoe_l, shoe_t)
+shoe_foot = chamfer(shoe_foot.edges().group_by(Axis.Z)[0], shoe_chamfer)
+base += shoe_foot + neck
 
 # --- Assertions --------------------------------------------------------------------------------
 for name, p in (("base", base), ("lid", lid), ("lightpipe", lightpipe)):
@@ -359,7 +377,7 @@ lb = lid.bounding_box()
 check(abs(lb.size.X - outer_w) < 1e-3 and abs(lb.size.Y - outer_h) < 1e-3, "lid X/Y")
 check(abs(lb.min.Z) < 1e-3 and abs(lb.max.Z - total_h) < 1e-3, "lid Z")
 bb = base.bounding_box()
-check(abs(bb.min.Z) < 1e-3 and abs(bb.max.Z - (pcb_z - clip_gap)) < 1e-3 and abs(bb.max.Y - outer_h) < 1e-3, "base")
+check(abs(bb.min.Z - shoe_z0) < 1e-3 and abs(bb.max.Z - (pcb_z - clip_gap)) < 1e-3 and abs(bb.max.Y - outer_h) < 1e-3, "base")
 if lid_text is not None:
     check(lid_text.is_valid and lid_text.volume > 1e-3, "lid text inlay: empty or invalid")
     tb = lid_text.bounding_box()

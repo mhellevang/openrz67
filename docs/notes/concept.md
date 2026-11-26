@@ -133,6 +133,12 @@ XH connector, as today.
 - **Lid bosses sit on free copper, not on the board corners.** The module fills the
   front-left corner and `C1` + `J1` the back-right one; `J1` moved 0.7 mm and `C1` 2.8 mm
   on the board to free a spot.
+- **Cold-shoe foot instead of velcro (2026-11).** The RZ67 Pro II has an accessory shoe on
+  its side, so the box mounts without sticking anything to the camera. The foot is part of
+  the floor and the floor prints on supports. A separate foot printed on its side and glued
+  on would need no supports; one piece was chosen instead. The foot slides along the same
+  axis as the floor, so pulling the box off the shoe pulls the floor outward: the latch
+  takes that load. Foot dimensions are ISO 518 nominal and not tried on the camera yet.
 
 ## Review fixes (2026-10-04, before ordering)
 
