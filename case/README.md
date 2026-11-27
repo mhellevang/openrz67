@@ -1,10 +1,10 @@
 # Case (build123d)
 
 `openrz67_nrf_case.py` is a two-part box, plus a light pipe, for the coin-cell board in
-[`../kicad/`](../kicad/): a one-piece shell and a floor that slides out backwards. Outer size
-with default values: **37.1 × 37.6 × 12.2 mm**, plus a 3.5 mm cold-shoe foot under the floor.
-Printed in ABS, shell upside-down, floor floor-down on supports (build plate only). The light
-pipe prints in clear filament, head-down, and is glued into the shell.
+[`../kicad/`](../kicad/): a one-piece shell and a floor that slides out backwards, plus a
+cold-shoe foot glued under the floor. Outer size with default values: **37.1 × 37.6 × 12.2 mm**,
+plus 3.5 mm of foot. Printed in ABS, shell upside-down, floor floor-down, foot foot-down, no
+supports. The light pipe prints in clear filament, head-down, and is glued into the shell.
 
 Layout: the board sits in the shell component side up, against four bosses off the ceiling,
 with the CR2032 and its clip hanging below it. The floor holds it up from below and carries
@@ -15,6 +15,9 @@ with a fingernail, through the small window in the side wall next to the floor, 
 floor out backwards. The board stays in the shell.
 Slide the cell out of the clip backwards, slide the new one in, + side up (toward you), then
 slide the floor back in until it clicks.
+
+**Gluing the foot:** put the foot's neck into the shallow pocket under the floor and glue it
+with ABS glue or acetone. Floor out of the shell while it dries.
 
 **On the camera:** slide the foot into the accessory shoe on the camera's side, with the plug
 opening down.
@@ -85,11 +88,13 @@ runs right to left in the case: the module sits front-right, the camera plug bac
     `latch_strain` (2 %). Tune with `SLIDE_TEST=true`.
   - **Polarity mark**: a 10 mm "+" debossed 0.4 into the plate under the cell: the cell's +
     side faces the floor.
-  - **Shoe foot**: an ISO 518 cold-shoe foot under the plate, centred, sliding along the case's
-    front-back axis. Foot `shoe_w × shoe_l × shoe_t` (18 × 18 × 2) with a `shoe_chamfer`
-    (0.5) lead-in on its bottom edges, on a `shoe_neck_w` (12) wide, `shoe_neck_h` (1.5) high
-    neck. It stays clear of the latch arm, so the arm still bends. The plate overhangs the
-    neck, so the floor prints on supports.
+  - **Shoe pocket**: a `shoe_pocket_d` (0.4) deep pocket in the plate's underside, centred,
+    the foot's neck plus `shoe_pocket_clr` (0.15) per side for glue.
+- **Shoe** (`shoe`): an ISO 518 cold-shoe foot, sliding along the case's front-back axis. Foot
+  `shoe_w × shoe_l × shoe_t` (18 × 18 × 2) with a `shoe_chamfer` (0.5) lead-in on its bottom
+  edges, on a `shoe_neck_w` (12) wide neck that stands `shoe_neck_h` (1.5) clear of the floor
+  and reaches into the pocket. It stays clear of the latch arm, so the arm still bends. Prints
+  foot-down: no overhangs.
 
 The script carries module-level assertions: each part is one body, the parts do not
 overlap, outer dimensions, the board / cell / clip / module / connector / switch / LED
@@ -100,13 +105,14 @@ tab tip over the cavity, the camera plug opening on the left (a board mapped wit
 mirror fails here), every opening breaking through, the board's way into the shell from
 below, the floor sliding out past the shell and under the board, cell and clip at every step,
 the latch catch holding against a pull, bending the arm and showing in its window, the floor actually under the strap and the board edge, the cell's
-way out backwards with the floor out, and the shoe foot fully under the plate and clear of the latch arm. They run on every export.
+way out backwards with the floor out, and the shoe pocket fully under the plate, the foot clear of the latch arm and its neck
+reaching the pocket's ceiling. They run on every export.
 
 ## Usage
 
 ```sh
 cd case
-./export.sh                          # base + lid + light pipe -> stl/, then openrz67-nrf-case.3mf
+./export.sh                          # base + lid + shoe + light pipe -> stl/, then openrz67-nrf-case.3mf
 SLIDE_TEST=true ./export.sh          # also the back end of both parts, for tuning the fit (not in the .3mf)
 ./view.sh                            # board + case in CAD Viewer (browser), closed and with the floor out
 ```
@@ -127,7 +133,7 @@ With another slicer, load the STLs from `stl/` in the orientations above; the li
 a second part of the lid, for a second filament.
 
 `openrz67-nrf-case.3mf` is the QIDI Studio project: plate 1 floor floor-down and shell upside-down
-(ABS profile, lid text on filament 2, supports on the floor only, build plate only), plate 2 the light pipe head-down on filament 3 (clear,
+(ABS profile, lid text on filament 2, the shoe as a second part of the floor object), plate 2 the light pipe head-down on filament 3 (clear,
 0.28 mm layers, 100 % infill, 20 mm/s). The template has the ESP32 case's settings, except a
 0.42 mm first-layer line width (the lid text is the first layer). `make_3mf.py` builds it by swapping the fresh STLs into
 `qidi-template.3mf`, so the slicer settings survive every re-export. To change settings or the

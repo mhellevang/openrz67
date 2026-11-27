@@ -28,6 +28,7 @@ board = Pos(g["wall"] + g["clr"] + g["board_w"], g["wall"] + g["ant_wall_clr"] +
 for name, floor_dy in (("nrf-closed", 0), ("nrf-floor-out", 25)):
     # Pos(0, 0, 0) copies: a shape can only be in one Compound
     parts = [col(Pos(0, floor_dy, 0) * g["base"], (0.23, 0.23, 0.24)),
+             col(Pos(0, floor_dy, 0) * g["shoe"], (0.23, 0.23, 0.24)),
              col(Pos(0, 0, 0) * g["lid"], (0.6, 0.6, 0.62), 0.35),
              col(Pos(0, 0, 0) * g["lightpipe"], (0.9, 0.9, 1), 0.6),
              Pos(0, 0, 0) * board]

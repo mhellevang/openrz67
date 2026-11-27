@@ -18,12 +18,12 @@ arm prints flat and bends in the plane of the layers.
 The shell carries a cantilever button tab over SW1, a light pipe over D1 and the opening for
 the JST SH camera plug in its back wall.
 
-The floor carries a cold-shoe foot (ISO 518) underneath, so the box slides into the camera's
-accessory shoe.
+A cold-shoe foot (ISO 518), glued into a shallow pocket under the floor, slides into the
+camera's accessory shoe.
 
-Parts: lid (the shell), base (the sliding floor) and light pipe (clear filament, glued into
-the lid). Print orientation: lid upside-down, base floor-down on supports (build plate only:
-the plate overhangs the foot), light pipe head-down.
+Parts: lid (the shell), base (the sliding floor), shoe (the foot) and light pipe (clear
+filament, glued into the lid). Print orientation: lid upside-down, base floor-down, shoe
+foot-down, light pipe head-down. No supports.
 
 Coordinate system: case coords, origin at the outer box's front-left-bottom corner.
 Board coords are the KiCad coords of ../kicad/openrz67-nrf.kicad_pcb (origin top-left of
@@ -124,11 +124,13 @@ led_collar_w = 0.87       # two perimeter lines
 low_part_h = 0.6          # D1 (0603 LED); R3 (0402) is lower
 conn_clr = 0.5            # around the connector body in the wall opening
 cell_mark_l, cell_mark_w, cell_mark_d = 10.0, 1.5, 0.4   # "+" debossed in the floor under the cell: its + side faces the floor
-# Cold-shoe foot (ISO 518) under the floor, sliding along case Y: the shoe on the RZ67's side
-# has its lips top and bottom, and the box keeps its plug-down rotation on it.
+# Cold-shoe foot (ISO 518), a separate part glued under the floor, sliding along case Y: the
+# shoe on the RZ67's side has its lips top and bottom, and the box keeps its plug-down
+# rotation on it. Printed in one with the floor it needed supports under the whole plate.
 shoe_w, shoe_l, shoe_t = 18.0, 18.0, 2.0   # foot plate: across the slide, along it, thickness
 shoe_neck_w, shoe_neck_h = 12.0, 1.5       # between the shoe's lips, and over them
 shoe_chamfer = 0.5                         # foot's bottom edges: lead-in, and no elephant foot
+shoe_pocket_d, shoe_pocket_clr = 0.4, 0.15 # pocket in the floor's underside that locates the neck; glue gap per side
 # Lid text: debossed in the top, filled by an inlay part on filament 2 (make_3mf.py), as on
 # the ESP32 case (esp32/case/openrz67_case.py at tag esp32-final has the reasoning). Centred in X, and in Y
 # between the front edge chamfer and the LED seat. A rail runs from the left wall into the
@@ -170,6 +172,7 @@ check(latch_lean >= latch_slot + 0.1 and latch_lean <= floor_t, "latch slot see-
 check(1.5 * (latch_w + latch_lean) * latch_defl / latch_l ** 2 <= latch_strain, "latch arm bends past latch_strain: lengthen it")
 check(latch_p < wall - slide_d - slide_gap, "latch catch pokes out of the side wall")
 check(floor_t - cell_mark_d >= 1.0, "floor under the + mark too thin")
+check(floor_t - cell_mark_d - shoe_pocket_d >= 0.8, "floor between the + mark and the shoe pocket too thin")
 
 
 def bx(x):
@@ -358,26 +361,27 @@ base += latch_catch
 # "+" in the floor under the cell
 for dx, dy in ((cell_mark_l, cell_mark_w), (cell_mark_w, cell_mark_l)):
     base -= box(bx(cell_c[0]) - dx / 2, by(cell_c[1]) - dy / 2, floor_t - cell_mark_d, dx, dy, cell_mark_d + eps)
-# Cold-shoe foot, centred under the box
+# Cold-shoe foot, centred under the box, in place (case coords); its neck sits in a pocket in
+# the floor's underside
 shoe_x, shoe_y = outer_w / 2, outer_h / 2
 shoe_z0 = -(shoe_neck_h + shoe_t)
-neck = box(shoe_x - shoe_neck_w / 2, shoe_y - shoe_l / 2, -shoe_neck_h - eps, shoe_neck_w, shoe_l, shoe_neck_h + 2 * eps)
-check((base & box(shoe_x - shoe_neck_w / 2, shoe_y - shoe_l / 2, 0, shoe_neck_w, shoe_l, 0.05)).volume
-      > 0.99 * shoe_neck_w * shoe_l * 0.05, "shoe neck not fully under the floor plate")
+_pw, _pl = shoe_neck_w + 2 * shoe_pocket_clr, shoe_l + 2 * shoe_pocket_clr
+check((base & box(shoe_x - _pw / 2, shoe_y - _pl / 2, 0, _pw, _pl, 0.05)).volume > 0.99 * _pw * _pl * 0.05,
+      "shoe pocket not fully under the floor plate")
 check(shoe_x + shoe_w / 2 <= latch_xa - latch_slot - latch_lean - 0.5, "shoe foot reaches under the latch arm")
-shoe_foot = box(shoe_x - shoe_w / 2, shoe_y - shoe_l / 2, shoe_z0, shoe_w, shoe_l, shoe_t)
-shoe_foot = chamfer(shoe_foot.edges().group_by(Axis.Z)[0], shoe_chamfer)
-base += shoe_foot + neck
+base -= box(shoe_x - _pw / 2, shoe_y - _pl / 2, -1, _pw, _pl, shoe_pocket_d + 1)
+shoe = chamfer(box(shoe_x - shoe_w / 2, shoe_y - shoe_l / 2, shoe_z0, shoe_w, shoe_l, shoe_t).edges().group_by(Axis.Z)[0], shoe_chamfer)
+shoe += box(shoe_x - shoe_neck_w / 2, shoe_y - shoe_l / 2, -shoe_neck_h - eps, shoe_neck_w, shoe_l, shoe_neck_h + shoe_pocket_d + eps)
 
 # --- Assertions --------------------------------------------------------------------------------
-for name, p in (("base", base), ("lid", lid), ("lightpipe", lightpipe)):
+for name, p in (("base", base), ("lid", lid), ("lightpipe", lightpipe), ("shoe", shoe)):
     check(p.is_valid, f"{name}: invalid solid")
     check(len(p.solids()) == 1, f"{name}: {len(p.solids())} separate bodies, something floats")
 lb = lid.bounding_box()
 check(abs(lb.size.X - outer_w) < 1e-3 and abs(lb.size.Y - outer_h) < 1e-3, "lid X/Y")
 check(abs(lb.min.Z) < 1e-3 and abs(lb.max.Z - total_h) < 1e-3, "lid Z")
 bb = base.bounding_box()
-check(abs(bb.min.Z - shoe_z0) < 1e-3 and abs(bb.max.Z - (pcb_z - clip_gap)) < 1e-3 and abs(bb.max.Y - outer_h) < 1e-3, "base")
+check(abs(bb.min.Z) < 1e-3 and abs(bb.max.Z - (pcb_z - clip_gap)) < 1e-3 and abs(bb.max.Y - outer_h) < 1e-3, "base")
 if lid_text is not None:
     check(lid_text.is_valid and lid_text.volume > 1e-3, "lid text inlay: empty or invalid")
     tb = lid_text.bounding_box()
@@ -458,6 +462,8 @@ _open(lid, box(tab_x0 + tab_r, tab_y0 + tab_l + 0.1, ceiling_z - 0.5, tab_w - 2 
 for x0 in (tab_x0 - tab_slot + 0.1, tab_x0 + tab_w + 0.1):
     _open(lid, box(x0, tab_y0 + 0.1, ceiling_z - 0.5, tab_slot - 0.2, tab_l - tab_r, lid_top_t + 1), "button slot side")
 _clear(base, lid, "lid")
+_clear(base, shoe, "shoe")
+check((base & Pos(0, 0, 0.05) * shoe).volume > 0.9 * shoe_neck_w * shoe_l * 0.05, "shoe neck does not reach the pocket's ceiling")
 _open(base, box(bx(cell_c[0]) - cell_mark_l / 2 + 0.1, by(cell_c[1]) - cell_mark_w / 2 + 0.1, floor_t - cell_mark_d + 0.05,
                 cell_mark_l - 0.2, cell_mark_w - 0.2, cell_mark_d), "+ mark in the floor")
 # The board goes into the shell from below, up to the bosses
@@ -491,7 +497,11 @@ _open(lid, cyl(_cx, _cy, _cz0, cell_d, cell_t) + box(_cx - cell_d / 2, _cy, _cz0
 if __name__ == "__main__":
     out = Path(os.environ.get("OUTDIR", Path(__file__).resolve().parent / "stl"))
     out.mkdir(parents=True, exist_ok=True)
-    parts = [("openrz67-nrf-base", base), ("openrz67-nrf-lid", lid), ("openrz67-nrf-lightpipe", lightpipe)]
+    # The shoe goes in the base's slicer object (make_3mf.py SUB_PARTS), so its STL is in print
+    # position: on the bed, 5 mm off the floor's +X side.
+    shoe_print = Pos(outer_w + 5 - (shoe_x - shoe_w / 2), 0, -shoe_z0) * shoe
+    parts = [("openrz67-nrf-base", base), ("openrz67-nrf-lid", lid), ("openrz67-nrf-lightpipe", lightpipe),
+             ("openrz67-nrf-shoe", shoe_print)]
     stale = out / "openrz67-nrf-lid-text.stl"
     if lid_text is not None:
         # the boolean hands back the glyph solids in a different order on every run; a fixed
