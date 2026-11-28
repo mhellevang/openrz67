@@ -16,7 +16,7 @@ floor out backwards. The board stays in the shell.
 Slide the cell out of the clip backwards, slide the new one in, + side up (toward you), then
 slide the floor back in until it clicks.
 
-**Gluing the foot:** put the foot's neck into the shallow pocket under the floor and glue it
+**Gluing the foot:** push the two pins on the foot's neck into the two holes under the floor and glue it
 with ABS glue or acetone. Floor out of the shell while it dries.
 
 **On the camera:** slide the foot into the accessory shoe on the camera's side, with the plug
@@ -88,12 +88,13 @@ runs right to left in the case: the module sits front-right, the camera plug bac
     `latch_strain` (2 %). Tune with `SLIDE_TEST=true`.
   - **Polarity mark**: a 10 mm "+" debossed 0.4 into the plate under the cell: the cell's +
     side faces the floor.
-  - **Shoe pocket**: a `shoe_pocket_d` (0.4) deep pocket in the plate's underside, centred,
-    the foot's neck plus `shoe_pocket_clr` (0.15) per side for glue.
+  - **Shoe pin holes**: two blind holes, `shoe_hole_d` (2.5) wide and `shoe_hole_h` (0.8) deep,
+    in the plate's underside for the foot's pins.
 - **Shoe** (`shoe`): an ISO 518 cold-shoe foot, sliding along the case's front-back axis. Foot
   `shoe_w × shoe_l × shoe_t` (18 × 18 × 2) with a `shoe_chamfer` (0.5) lead-in on its bottom
   edges, on a `shoe_neck_w` (12) wide neck that stands `shoe_neck_h` (1.5) clear of the floor
-  and reaches into the pocket. It stays clear of the latch arm, so the arm still bends. Prints
+  and meets the floor. Two `shoe_pin_d` (2) pins, `shoe_pin_h` (0.6) tall, `shoe_pin_dx` (3.5) either side of
+  the middle and `shoe_pin_inset` (3) from the neck's front end, locate it in the holes. It stays clear of the latch arm, so the arm still bends. Prints
   foot-down: no overhangs.
 
 The script carries module-level assertions: each part is one body, the parts do not
@@ -105,8 +106,7 @@ tab tip over the cavity, the camera plug opening on the left (a board mapped wit
 mirror fails here), every opening breaking through, the board's way into the shell from
 below, the floor sliding out past the shell and under the board, cell and clip at every step,
 the latch catch holding against a pull, bending the arm and showing in its window, the floor actually under the strap and the board edge, the cell's
-way out backwards with the floor out, and the shoe pocket fully under the plate, the foot clear of the latch arm and its neck
-reaching the pocket's ceiling. They run on every export.
+way out backwards with the floor out, and the foot's neck fully under the plate and meeting it, its pin holes clear of the + mark, the foot clear of the latch arm. They run on every export.
 
 ## Usage
 

@@ -137,7 +137,9 @@ XH connector, as today.
   its side, so the box mounts without sticking anything to the camera. The first try printed
   the foot in one with the floor, on supports under the whole plate; the underside came out
   ugly. Now the foot is its own part, printed foot-down with no overhangs, and glued into a
-  shallow pocket under the floor (ABS to ABS). The foot slides along the same axis as the
+  shallow pocket under the floor (ABS to ABS). That pocket did not print: the floor prints
+  floor-down, so the pocket's 12 mm ceiling sagged onto the bed and filled it. Now two small
+  pins on the foot locate it in two 2.5 mm blind holes, which bridge fine. The foot slides along the same axis as the
   floor, so pulling the box off the shoe pulls the floor outward: the latch takes that load.
   Foot dimensions are ISO 518 nominal and not tried on the camera yet.
 

@@ -130,7 +130,12 @@ cell_mark_l, cell_mark_w, cell_mark_d = 10.0, 1.5, 0.4   # "+" debossed in the f
 shoe_w, shoe_l, shoe_t = 18.0, 18.0, 2.0   # foot plate: across the slide, along it, thickness
 shoe_neck_w, shoe_neck_h = 12.0, 1.5       # between the shoe's lips, and over them
 shoe_chamfer = 0.5                         # foot's bottom edges: lead-in, and no elephant foot
-shoe_pocket_d, shoe_pocket_clr = 0.4, 0.15 # pocket in the floor's underside that locates the neck; glue gap per side
+# Two pins on the neck locate it in blind holes in the floor. Not a pocket the neck's size:
+# printed floor-down, its ceiling bridged 12 mm, sagged onto the bed and filled it.
+# Both pins at the neck's front end: the + mark is over its back half.
+shoe_pin_d, shoe_pin_h = 2.0, 0.6                       # pin, its height
+shoe_pin_dx, shoe_pin_inset = 3.5, 3.0                  # pin centre from the neck's middle, and from its front end
+shoe_hole_d, shoe_hole_h = 2.5, 0.8                     # blind hole: wide for first-layer squish, deeper than the pin
 # Lid text: debossed in the top, filled by an inlay part on filament 2 (make_3mf.py), as on
 # the ESP32 case (esp32/case/openrz67_case.py at tag esp32-final has the reasoning). Centred in X, and in Y
 # between the front edge chamfer and the LED seat. A rail runs from the left wall into the
@@ -172,7 +177,8 @@ check(latch_lean >= latch_slot + 0.1 and latch_lean <= floor_t, "latch slot see-
 check(1.5 * (latch_w + latch_lean) * latch_defl / latch_l ** 2 <= latch_strain, "latch arm bends past latch_strain: lengthen it")
 check(latch_p < wall - slide_d - slide_gap, "latch catch pokes out of the side wall")
 check(floor_t - cell_mark_d >= 1.0, "floor under the + mark too thin")
-check(floor_t - cell_mark_d - shoe_pocket_d >= 0.8, "floor between the + mark and the shoe pocket too thin")
+check(floor_t - shoe_hole_h >= 0.8, "floor over the shoe pin holes too thin")
+check(shoe_hole_h >= shoe_pin_h + 0.1, "shoe pin bottoms out before the neck meets the floor")
 
 
 def bx(x):
@@ -361,17 +367,25 @@ base += latch_catch
 # "+" in the floor under the cell
 for dx, dy in ((cell_mark_l, cell_mark_w), (cell_mark_w, cell_mark_l)):
     base -= box(bx(cell_c[0]) - dx / 2, by(cell_c[1]) - dy / 2, floor_t - cell_mark_d, dx, dy, cell_mark_d + eps)
-# Cold-shoe foot, centred under the box, in place (case coords); its neck sits in a pocket in
-# the floor's underside
+# Cold-shoe foot, centred under the box, in place (case coords); its neck meets the floor's
+# underside, pins in the floor's holes
 shoe_x, shoe_y = outer_w / 2, outer_h / 2
 shoe_z0 = -(shoe_neck_h + shoe_t)
-_pw, _pl = shoe_neck_w + 2 * shoe_pocket_clr, shoe_l + 2 * shoe_pocket_clr
-check((base & box(shoe_x - _pw / 2, shoe_y - _pl / 2, 0, _pw, _pl, 0.05)).volume > 0.99 * _pw * _pl * 0.05,
-      "shoe pocket not fully under the floor plate")
+check((base & box(shoe_x - shoe_neck_w / 2, shoe_y - shoe_l / 2, 0, shoe_neck_w, shoe_l, 0.05)).volume
+      > 0.99 * shoe_neck_w * shoe_l * 0.05, "shoe neck not fully under the floor plate")
+_pins = [(shoe_x + s * shoe_pin_dx, shoe_y - shoe_l / 2 + shoe_pin_inset) for s in (-1, 1)]
+check(shoe_pin_dx + shoe_hole_d / 2 <= shoe_neck_w / 2 - 0.5, "shoe pins too close to the neck's sides")
+for _px, _py in _pins:
+    for dx, dy in ((cell_mark_l, cell_mark_w), (cell_mark_w, cell_mark_l)):
+        check(abs(_px - bx(cell_c[0])) >= (dx + shoe_hole_d) / 2 + 0.5 or abs(_py - by(cell_c[1])) >= (dy + shoe_hole_d) / 2 + 0.5,
+              "shoe pin hole under the + mark")
 check(shoe_x + shoe_w / 2 <= latch_xa - latch_slot - latch_lean - 0.5, "shoe foot reaches under the latch arm")
-base -= box(shoe_x - _pw / 2, shoe_y - _pl / 2, -1, _pw, _pl, shoe_pocket_d + 1)
+for _px, _py in _pins:
+    base -= cyl(_px, _py, -1, shoe_hole_d, shoe_hole_h + 1)
 shoe = chamfer(box(shoe_x - shoe_w / 2, shoe_y - shoe_l / 2, shoe_z0, shoe_w, shoe_l, shoe_t).edges().group_by(Axis.Z)[0], shoe_chamfer)
-shoe += box(shoe_x - shoe_neck_w / 2, shoe_y - shoe_l / 2, -shoe_neck_h - eps, shoe_neck_w, shoe_l, shoe_neck_h + shoe_pocket_d + eps)
+shoe += box(shoe_x - shoe_neck_w / 2, shoe_y - shoe_l / 2, -shoe_neck_h - eps, shoe_neck_w, shoe_l, shoe_neck_h + eps)
+for _px, _py in _pins:
+    shoe += cyl(_px, _py, -eps, shoe_pin_d, shoe_pin_h + eps)
 
 # --- Assertions --------------------------------------------------------------------------------
 for name, p in (("base", base), ("lid", lid), ("lightpipe", lightpipe), ("shoe", shoe)):
@@ -463,7 +477,7 @@ for x0 in (tab_x0 - tab_slot + 0.1, tab_x0 + tab_w + 0.1):
     _open(lid, box(x0, tab_y0 + 0.1, ceiling_z - 0.5, tab_slot - 0.2, tab_l - tab_r, lid_top_t + 1), "button slot side")
 _clear(base, lid, "lid")
 _clear(base, shoe, "shoe")
-check((base & Pos(0, 0, 0.05) * shoe).volume > 0.9 * shoe_neck_w * shoe_l * 0.05, "shoe neck does not reach the pocket's ceiling")
+check((base & Pos(0, 0, 0.05) * shoe).volume > 0.9 * shoe_neck_w * shoe_l * 0.05, "shoe neck does not meet the floor")
 _open(base, box(bx(cell_c[0]) - cell_mark_l / 2 + 0.1, by(cell_c[1]) - cell_mark_w / 2 + 0.1, floor_t - cell_mark_d + 0.05,
                 cell_mark_l - 0.2, cell_mark_w - 0.2, cell_mark_d), "+ mark in the floor")
 # The board goes into the shell from below, up to the bosses
