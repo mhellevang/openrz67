@@ -264,12 +264,12 @@ BT_CONN_CB_DEFINE(conn_cb) = {
 static void vbat_update(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(vbat_work, vbat_update);
 
-/* mV, percent pairs, falling, interpolated between. The default is the CR2032 curve from the
- * nRF5 SDK's battery_level_in_percent(); a CR2032 sits near 2.9 V most of its life */
+/* mV, percent pairs, falling, interpolated between. The default is a CR2032, which sits near
+ * 2.9 V most of its life, see docs/notes/battery-level.md */
 #if DT_NODE_HAS_PROP(DT_PATH(zephyr_user), vbat_curve)
 static const uint16_t vbat_curve[] = DT_PROP(DT_PATH(zephyr_user), vbat_curve);
 #else
-static const uint16_t vbat_curve[] = {3000, 100, 2900, 42, 2740, 18, 2440, 6, 2100, 0};
+static const uint16_t vbat_curve[] = {3000, 100, 2900, 80, 2800, 50, 2600, 15, 2400, 5, 2100, 0};
 #endif
 
 static int vbat_percent(int mv)

@@ -35,7 +35,7 @@ and:
   millivolts, little-endian `uint16`.
 * Battery Service (`0x180F`, Battery Level `0x2A19`): the same reading as a percentage, which
   is what phones show without any app, from a CR2032 discharge curve: 3.0 V is 100 %,
-  2.9 V 42 %, 2.74 V 18 %, 2.44 V 6 %, 2.1 V 0 %, linear in between.
+  2.9 V 80 %, 2.8 V 50 %, 2.6 V 15 %, 2.4 V 5 %, 2.1 V 0 %, linear in between.
 
 **Single-byte commands** (value = button × 10 + state):
 
