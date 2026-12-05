@@ -152,7 +152,7 @@ static const struct bt_le_adv_param adv_param =
 	BT_LE_ADV_PARAM_INIT(BT_LE_ADV_OPT_CONN, 0x0030, 0x0060, NULL);
 
 static struct bt_conn *current_conn;
-static bool bulb_active;
+static atomic_t bulb_active;
 static atomic_t countdown_active;
 static void adv_timeout_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(adv_timeout, adv_timeout_fn);
@@ -202,7 +202,7 @@ static void idle_timeout_fn(struct k_work *work)
 	if (current_conn == NULL) {
 		return;
 	}
-	if (bulb_active || atomic_get(&countdown_active) || k_msgq_num_used_get(&commands)) {
+	if (atomic_get(&bulb_active) || atomic_get(&countdown_active) || k_msgq_num_used_get(&commands)) {
 		k_work_reschedule(&idle_timeout, IDLE_TIMEOUT);
 		return;
 	}
@@ -288,13 +288,22 @@ static int vbat_percent(int mv)
 	return vbat_curve[ARRAY_SIZE(vbat_curve) - 1];
 }
 
+#define VBAT_RECOVERY_MS DT_PROP_OR(DT_PATH(zephyr_user), vbat_recovery_ms, 0)
+static K_TIMER_DEFINE(vbat_recovery, NULL, NULL);
+
+static bool vbat_rested(void)
+{
+	return !VBAT_RECOVERY_MS ||
+		(!atomic_get(&bulb_active) && !k_timer_remaining_ticks(&vbat_recovery));
+}
+
 static void vbat_update(struct k_work *work)
 {
+	bool rested = vbat_rested();
 	int16_t raw, best = INT16_MIN;
 	struct adc_sequence seq = {.buffer = &raw, .buffer_size = sizeof(raw)};
-	int err = 0;
+	int err = adc_sequence_init_dt(&vdd_adc, &seq);
 
-	adc_sequence_init_dt(&vdd_adc, &seq);
 	seq.calibrate = true;
 	if (vbat_en.port) {
 		gpio_pin_set_dt(&vbat_en, 1);
@@ -307,22 +316,28 @@ static void vbat_update(struct k_work *work)
 		}
 		err = adc_read_dt(&vdd_adc, &seq);
 		seq.calibrate = false;
-		best = MAX(best, raw);
+		if (!err) {
+			best = MAX(best, raw);
+		}
 	}
 	if (vbat_en.port) {
 		gpio_pin_set_dt(&vbat_en, 0);
 	}
-	if (err == 0) {
-		int32_t mv = best;
-		adc_raw_to_millivolts_dt(&vdd_adc, &mv);
+	int32_t mv = best;
+	if (!err) {
+		err = adc_raw_to_millivolts_dt(&vdd_adc, &mv);
+	}
+	if (!err) {
 		vbat_mv = CLAMP(mv * VBAT_DIVIDER, 0, 0xffff);
-		bt_bas_set_battery_level(vbat_percent(vbat_mv));
+		if (rested && vbat_rested()) {
+			bt_bas_set_battery_level(vbat_percent(vbat_mv));
+		}
 		if (vbat_notify && current_conn) {
 			uint16_t v = sys_cpu_to_le16(vbat_mv);
 			bt_gatt_notify(current_conn, &trigger_svc.attrs[4], &v, sizeof(v));
 		}
 	}
-	k_work_reschedule(&vbat_work, VBAT_PERIOD);
+	k_work_reschedule(&vbat_work, err ? K_SECONDS(1) : VBAT_PERIOD);
 }
 
 /* --- Shutter ----------------------------------------------------------------------- */
@@ -339,11 +354,16 @@ static void close_shutter(void)
 {
 	gpio_pin_set_dt(&s2, 0);
 	gpio_pin_set_dt(&s1, 0);
+	if (atomic_get(&bulb_active)) {
+		if (VBAT_RECOVERY_MS) {
+			k_timer_start(&vbat_recovery, K_MSEC(VBAT_RECOVERY_MS), K_NO_WAIT);
+		}
+		atomic_clear(&bulb_active);
+	}
 }
 
 static void trigger_shutter(void)
 {
-	bulb_active = false;
 	open_shutter();
 	k_msleep(TRIGGER_HOLD_MS);
 	close_shutter();
@@ -368,16 +388,14 @@ static void handle(const struct command *c)
 	case 2:
 		if (start) {
 			atomic_clear(&countdown_active);
-			bulb_active = true;
+			atomic_set(&bulb_active, 1);
 			open_shutter();
 		} else {
-			bulb_active = false;
 			close_shutter();
 		}
 		break;
 	case 3:
 		if (start) {
-			bulb_active = false;
 			close_shutter();
 			countdown_end = k_uptime_get() + c->duration_ms;
 		}
@@ -397,7 +415,7 @@ static void led_tick(int64_t now)
 
 	if (now < led_hold_until) {
 		on = true;
-	} else if (bulb_active) {
+	} else if (atomic_get(&bulb_active)) {
 		on = (now % 1000) < 100;
 	} else if (atomic_get(&countdown_active)) {
 		on = (now % 250) < 125;
@@ -442,7 +460,7 @@ static void button_pressed(const struct device *dev, struct gpio_callback *cb, u
 /* How long the main loop may sleep before the LED or the countdown needs it */
 static k_timeout_t next_wait(int64_t now)
 {
-	if (atomic_get(&countdown_active) || bulb_active || now < led_hold_until) {
+	if (atomic_get(&countdown_active) || atomic_get(&bulb_active) || now < led_hold_until) {
 		return K_MSEC(20);
 	}
 	if (current_conn == NULL) {
@@ -492,8 +510,8 @@ int main(void)
 		LOG_ERR("bt_enable %d", err);
 		return 0;
 	}
+	vbat_update(NULL);
 	start_advertising();
-	k_work_schedule(&vbat_work, K_SECONDS(1));
 
 	struct command c;
 	while (1) {

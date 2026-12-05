@@ -24,3 +24,8 @@ cell down, so the highest sample is nearest the rest voltage. The ADC offset is 
 the first sample.
 
 The Feather keeps its old linear LiPo range (3.3 to 4.15 V) as a two-point `vbat-curve`.
+
+During a 60 s bulb test the indicated level fell from 81 % to 10 %. After release it rose
+to 68 %, then 76 %, then 80 %. The CR2032 board now holds the last percentage through bulb
+and uses the first regular sample taken after at least three minutes of recovery. Voltage
+readings continue every minute throughout.

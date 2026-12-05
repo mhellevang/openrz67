@@ -39,7 +39,8 @@ SDK v3.4.1 (MCUboot 39 kB, app 147 kB flash, 45 kB RAM); runs on the Rev A board
 - Battery: VDD measured on the internal ADC channel every 60 s, the highest of 5 calibrated
   samples 6 ms apart so a radio event doesn't pull it down; mV on the custom
   characteristic (uint16 LE, notify), percent on the Battery Service from a CR2032 discharge curve (3.0 V 100 %, 2.9 V 80 %,
-  2.8 V 50 %, 2.6 V 15 %, 2.4 V 5 %, 2.1 V 0 %). A board that measures through a divider (the Feather)
+  2.8 V 50 %, 2.6 V 15 %, 2.4 V 5 %, 2.1 V 0 %). The CR2032 board holds the percentage
+  during bulb and for three minutes after release. Raw mV continues to update. A board that measures through a divider (the Feather)
   gives the ratio and its own curve (`vbat-curve`, mV/percent pairs) in `zephyr,user`, and an
   enable pin if the divider is switched; then it is on only for the reading.
 
