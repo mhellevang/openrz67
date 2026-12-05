@@ -41,13 +41,16 @@ async def active_image(client: SMPClient):
 
 async def connect() -> SMPClient:
     err = None
-    for _ in range(10):
+    print(f"looking for {NAME}")
+    for attempt in range(1, 11):
         client = SMPClient(SMPBLETransport(), NAME, timeout_s=10)
         try:
             await client.connect()
+            print("connected")
             return client
         except Exception as e:
             err = e
+            print(f"not found, trying again ({attempt}/10)")
             await asyncio.sleep(2)
     die(f"{NAME} not found ({err!r}). Press the button and close the phone app.")
 
@@ -68,9 +71,11 @@ async def main(path: Path) -> None:
         return await client.disconnect()
 
     data = path.read_bytes()
+    print(f"sending {path.name}, {len(data) // 1024} kB")
     async for offset in client.upload(data):
         print(f"\rupload {offset * 100 // len(data)} %", end="", flush=True)
     print()
+    print("marking the new image for a test boot")
     await request(client, ImageStatesWrite(hash=new))
     await request(client, ResetWrite())
     await client.disconnect()
@@ -80,6 +85,7 @@ async def main(path: Path) -> None:
     client = await connect()
     if (await active_image(client)).hash != new:
         die("the board did not boot the new image, still on the old one")
+    print("new image is running, confirming")
     await request(client, ImageStatesWrite(confirm=True))
     await client.disconnect()
     print("done, new image confirmed")
