@@ -1,6 +1,6 @@
-# Case (build123d)
+# Case (SolidCraft)
 
-`openrz67_nrf_case.py` is a two-part box, plus a light pipe, for the coin-cell board in
+`openrz67_nrf_case.py` builds, in [SolidCraft](https://github.com/tangency-labs/solidcraft), a two-part box, plus a light pipe, for the coin-cell board in
 [`../kicad/`](../kicad/): a one-piece shell and a floor that slides out backwards. Outer size
 with default values: **37.1 × 37.6 × 12.2 mm**. Printed in ABS, shell upside-down, floor
 floor-down, no supports. The light pipe prints in clear filament, head-down, and is glued into
@@ -55,7 +55,7 @@ runs right to left in the case: the module sits front-right, the camera plug bac
     that a collar off the ceiling lengthens down to the pipe's lower end. The head tapers out
     by `led_head_lip` (0.7) over `led_head_t` (1.4), 26.6° from vertical, into a matching
     funnel in the top, so it self-centres and nothing needs support. Glued.
-  - **Text**: "OpenRZ67" (5.8) over a tracked "TRIGGER" (4.0), Futura Bold grown
+  - **Text**: "OpenRZ67" (capital height 4.35) over a spaced-out "TRIGGER" (3.0), Futura Bold grown
     `lid_text_bold` (0.05) per side so every stroke is at least 0.6 mm, debossed
     `lid_text_depth` (0.8) into the top. Centred in X, and in Y between the front chamfer and
     the LED. A 0.9 mm rail runs from the left side into the LED seat, as on the ESP32 case.
@@ -86,7 +86,7 @@ runs right to left in the case: the module sits front-right, the camera plug bac
   - **Polarity mark**: a 10 mm "+" debossed 0.4 into the plate under the cell: the cell's +
     side faces the floor.
 
-The script carries module-level assertions: each part is one body, the parts do not
+The script carries assertions: each part is one body, the parts do not
 overlap, outer dimensions, the board / cell / clip / module / connector / switch / LED
 keepouts (the clip as strap plus solder legs, from its 3D model), the ribs holding the board
 to `board_fit` each way and no tighter, the bosses and the
@@ -95,7 +95,9 @@ tab tip over the cavity, the camera plug opening on the left (a board mapped wit
 mirror fails here), every opening breaking through, the board's way into the shell from
 below, the floor sliding out past the shell and under the board, cell and clip at every step,
 the latch catch holding against a pull, bending the arm and showing in its window, the floor actually under the strap and the board edge, and the cell's
-way out backwards with the floor out. They run on every export.
+way out backwards with the floor out. The geometric ones are interference checks between the
+parts and probe bodies, which are deleted again before the design is saved. They run on every
+export.
 
 ## Usage
 
@@ -114,9 +116,14 @@ with `?file=nrf-closed.glb` or `?file=nrf-floor-out.glb`.
 `stl/` is tracked, so the printable files are always in the repository. After a change to
 the script, run `./export.sh` and commit `stl/`.
 
-Requires [uv](https://docs.astral.sh/uv/); the script carries its own dependency header.
-The lid text needs the font Futura, which comes with macOS. Without it the stroke-width check
-stops the export; `LID_TEXT_SHOW=false` exports a plain top.
+Requires [uv](https://docs.astral.sh/uv/); the script carries its own dependency header. It
+uses the `solidcraft` Python package, which runs an installed SolidCraft app's command line, or
+downloads that command line once when there is no app. The lid text needs the font Futura,
+which comes with macOS; `LID_TEXT_SHOW=false` exports a plain top.
+
+Each run also writes `openrz67-nrf-case.sc`, the design with its timeline, to open in
+SolidCraft and measure or look around. It is not tracked: the script is the source, so make
+changes there and run `./export.sh` again.
 
 With another slicer, load the STLs from `stl/` in the orientations above; the lid text STL is
 a second part of the lid, for a second filament.

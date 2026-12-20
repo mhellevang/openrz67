@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["build123d>=0.11.1"]
+# dependencies = ["solidcraft>=0.68"]
 # ///
-"""openrz67 nRF54L15 trigger enclosure (build123d).
+"""openrz67 nRF54L15 trigger enclosure (SolidCraft).
 
 Two-part box for the coin-cell board in ../kicad/ (29.5 x 29 mm, CR2032 clip on the back):
 a one-piece shell (top and walls, open at the bottom) and a sliding floor. The board sits in
@@ -30,7 +30,8 @@ the antenna at the front wall that view is turned 180 degrees, so board X runs r
 left in case coords (bx mirrors it) while board Y keeps its direction. Antenna end of the module at the front wall (board y = 0), camera connector mouth
 at the back wall (board y = 29).
 
-Run (exports STLs to stl/ and checks the assertions):
+Run (builds the design in SolidCraft, checks the assertions, writes the STLs to stl/ and the
+design to openrz67-nrf-case.sc):
     uv run openrz67_nrf_case.py
 
 Env overrides: PCB_T, OUTDIR (STL directory, default stl/), SLIDE_TEST=true (also export the
@@ -42,7 +43,7 @@ import math
 import os
 from pathlib import Path
 
-from build123d import *
+import solidcraft as sc
 
 
 def check(cond, msg):
@@ -69,7 +70,7 @@ max_part_h = 2.9                      # tallest part above the board (the connec
 
 # --- Enclosure ---------------------------------------------------------------------------
 clr = 0.4                 # board edge to inner wall
-wall = 3.4                 # the lid text at 5.8 sets the width, not the parts
+wall = 3.4                 # the lid text sets the width, not the parts
 floor_t = 1.6             # sliding floor plate
 lid_top_t = 1.6
 edge_r = 1.0              # 45 deg chamfer on the top and bottom outer edges
@@ -125,15 +126,15 @@ cell_mark_l, cell_mark_w, cell_mark_d = 10.0, 1.5, 0.4   # "+" debossed in the f
 # the ESP32 case (esp32/case/openrz67_case.py at tag esp32-final has the reasoning). Centred in X, and in Y
 # between the front edge chamfer and the LED seat. A rail runs from the left wall into the
 # light-pipe seat, as on the ESP32 case: the LED reads as an indicator on a line.
-# (text, font size, letter tracking)
+# (text, capital height, letter spacing)
 lid_text_show = os.environ.get("LID_TEXT_SHOW", "true") == "true"
 lid_font = "Futura"
-lid_texts = [(os.environ.get("LID_TEXT", "OpenRZ67"), float(os.environ.get("LID_TEXT_SIZE", 5.8)), 0.0),
-             ("TRIGGER", 4.0, 0.6)]
+lid_texts = [(os.environ.get("LID_TEXT", "OpenRZ67"), float(os.environ.get("LID_TEXT_SIZE", 4.35)), 0.0),
+             ("TRIGGER", 3.0, 0.6)]
 lid_text_gap, lid_text_min_stroke, lid_text_depth = 1.2, 0.6, 0.8
 # At the size this lid allows, Futura Bold's thinnest strokes ("e", "pn") are 0.52 mm; every
-# glyph outline is grown by this much per side to clear lid_text_min_stroke. No more: it
-# closes the counters.
+# glyph outline is grown by this much per side (a sketch offset) to clear lid_text_min_stroke.
+# No more: it closes the counters.
 lid_text_bold = 0.05
 lid_rail_w, lid_rail_end, lid_rail_gap = 0.9, 4.0, 1.2   # width, inset from the left wall, air to the LED seat
 eps = 0.01
@@ -172,57 +173,145 @@ def by(y):
     return wall + ant_wall_clr + clr + y
 
 
-# --- Helpers ---------------------------------------------------------------------------------
-def rrect(w, h, r, x0=0.0, y0=0.0):
-    return Pos(x0 + w / 2, y0 + h / 2) * RectangleRounded(w, h, r)
+# --- SolidCraft helpers ------------------------------------------------------------------------
+# Every feature and body gets a unique name. While _temp is a list, the names go into it: the
+# probes the checks build, deleted before the design is saved.
+_s = None
+_n = 0
+_temp = None
+_sketches = []     # hidden at the end: only the bodies show when the design is opened
 
 
-def prism(sk, z0, h):
-    return extrude(Plane.XY.offset(z0) * sk, amount=h)
+def _name(prefix):
+    global _n
+    _n += 1
+    n = f"{prefix}{_n}"
+    if _temp is not None:
+        _temp.append(n)
+    elif prefix == "sketch":
+        _sketches.append(n)
+    return n
 
 
 def box(x0, y0, z0, dx, dy, dz):
-    return Pos(x0, y0, z0) * Box(dx, dy, dz, align=Align.MIN)
+    n = _name("box")
+    _s.cmd.solid.box(corner=[x0, y0, z0], length=dx, width=dy, height=dz, name=n, body_name=n)
+    return n
 
 
 def cyl(x, y, z0, d, h):
-    return Pos(x, y, z0) * Cylinder(d / 2, h, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    n = _name("cyl")
+    _s.cmd.solid.cylinder(base=[x, y, z0], diameter=d, height=h, name=n, body_name=n)
+    return n
 
 
-def leaned(sk):
-    """sk (its footprint at z = floor_t) swept through z = -1 .. floor_t + 1 along the latch lean."""
-    k = (floor_t + 2) / floor_t
-    lean = Vector(-latch_lean, latch_lean, -floor_t)
-    return extrude(Plane.XY.offset(floor_t + 1) * Pos(latch_lean / floor_t, -latch_lean / floor_t) * sk,
-                   amount=lean.length * k, dir=lean)
+def cone(x, y, z0, d0, d1, h):
+    n = _name("cone")
+    _s.cmd.solid.cone(base=[x, y, z0], diameter=d0, top_diameter=d1, height=h, name=n, body_name=n)
+    return n
 
 
-def dovetail(sk, grow, top):
-    """Sliding-floor body: sk grown by `grow`, its lower slide_d a 45 deg chamfer, up to z = top.
-    Starts 1 mm below z = 0 so the shell's groove cut clears the bottom face."""
-    low = extrude(Plane.XY.offset(-1) * offset(sk, grow - slide_d - 1), amount=slide_d + 1, taper=-45)
-    return low + prism(offset(sk, grow), slide_d - eps, top - slide_d + eps)
+def rbox(x0, y0, z0, w, h, dz, r, back_only=False):
+    """Box with its vertical edges rounded: all four, or the two at the back (max Y)."""
+    b = box(x0, y0, z0, w, h, dz)
+    corners = [(x0 + w, y0 + h), (x0, y0 + h)] + ([] if back_only else [(x0, y0), (x0 + w, y0)])
+    _s.cmd.solid.fillet(body=b, edges=[[x, y, z0 + dz / 2] for x, y in corners], radius=r, name=_name("fillet"))
+    return b
 
 
-outer_sk = rrect(outer_w, outer_h, outer_r)
-inner_sk = rrect(inner_w, inner_h, inner_r, wall, wall)
-board_sk = rrect(board_w, board_h, board_r, bx(board_w), by(0))
-# The floor plate in plan, and its slide path (the same, run out past the back)
-floor_sk = rrect(inner_w + 2 * slide_d, outer_h - wall + slide_d, inner_r + slide_d, wall - slide_d, wall - slide_d)
-slide_sk = rrect(inner_w + 2 * slide_d, outer_h + 10, inner_r + slide_d, wall - slide_d, wall - slide_d)
+def prism(pts, z0, h):
+    """Polygon (world XY points) extruded up from z0."""
+    sk = _name("sketch")
+    _s.cmd.sketch.create(plane="XY", offset=z0, name=sk)
+    _s.cmd.sketch.line(points=[list(p) for p in pts], closed=True)
+    _s.cmd.sketch.finish()
+    n = _name("prism")
+    _s.cmd.solid.extrude(sketch=sk, distance=h, name=n, body_name=n)
+    return n
 
-envelope = prism(outer_sk, 0, total_h)
-envelope = chamfer(envelope.edges().group_by(Axis.Z)[0] + envelope.edges().group_by(Axis.Z)[-1], edge_r)
-back_band = box(-1, band_y, -1, outer_w + 2, wall + 2, pcb_z - slide_gap + 1)
 
-# --- LID (the shell) -------------------------------------------------------------------------
-lid = envelope - box(-1, band_y - slide_gap, -1, outer_w + 2, wall + 2, pcb_z + 1)   # the back band's place
-lid -= prism(inner_sk, -1, ceiling_z + 1)                                         # cavity, open at the bottom
-lid -= box(wall, wall + inner_r, -1, inner_w, outer_h, pcb_z + 1)                 # square back corners below the board: the rail's way out
-lid -= dovetail(slide_sk, slide_gap, floor_t + slide_gap)                         # floor grooves
-lid -= box(outer_w - wall, latch_y0 - slide_gap, -1, wall + 1, latch_catch_l + 2 * slide_gap, floor_t + slide_gap + 1)   # latch window
-for cx, cy, d in bosses:
-    lid += cyl(bx(cx), by(cy), pcb_top_z, d, ceiling_z - pcb_top_z + eps)
+def cut(target, *tools, keep=False):
+    _s.cmd.solid.combine(target=target, tools=list(tools), operation="cut", keep_tools=keep, name=_name("cut"))
+    return target
+
+
+def join(target, *tools):
+    _s.cmd.solid.combine(target=target, tools=list(tools), operation="join", name=_name("join"))
+    return target
+
+
+def intersect(target, *tools):
+    _s.cmd.solid.combine(target=target, tools=list(tools), operation="intersect", name=_name("intersect"))
+    return target
+
+
+def moved(body, dx=0.0, dy=0.0, dz=0.0):
+    """A moved copy of body."""
+    n = _name("copy")
+    _s.cmd.solid.move(bodies=[body], translate=[dx, dy, dz], copy=True, name=n, body_name=n)
+    return n
+
+
+def bbox(*bodies):
+    bs = [b["bbox"] for b in _s.measure()["bodies"] if b["name"] in bodies]
+    check(len(bs) == len(bodies), f"bbox: {bodies} not all found")
+    return ([min(b["min"][i] for b in bs) for i in range(3)], [max(b["max"][i] for b in bs) for i in range(3)])
+
+
+def volume(body):
+    return _s.measure(body=body)["bodies"][0]["volume_mm3"]
+
+
+def overlap(a, b):
+    """Volume a and b share."""
+    r = _s.cmd.inspect.interference(bodies=[a], against=[b])
+    check(not r.get("unchecked") and not r.get("budget_exceeded") and not r.get("truncated"),
+          f"interference {a} / {b} incomplete")
+    return sum(i["volume_mm3"] for i in r["interferences"])
+
+
+def _open(solid, probe, what):
+    v = overlap(solid, probe)
+    check(v < 1e-6, f"{what} blocked (probe volume {v:.3f})")
+
+
+def _clear(solid, keep, what):
+    v = overlap(solid, keep)
+    check(v < 1e-6, f"{what} collides (volume {v:.3f})")
+
+
+def envelope():
+    e = rbox(0, 0, 0, outer_w, outer_h, total_h, outer_r)
+    _s.cmd.solid.chamfer(body=e, edges=[[outer_w / 2, 0, 0], [outer_w / 2, 0, total_h]], distance=edge_r, name=_name("chamfer"))
+    return e
+
+
+def dovetail(x0, y0, w, h, r, grow, top):
+    """Sliding-floor body: the rounded rectangle (x0, y0, w, h, r) grown by `grow`, its lower
+    slide_d a 45 deg chamfer, up to z = top. Starts 1 mm below z = 0 so the shell's groove cut
+    clears the bottom face."""
+    b = rbox(x0 - grow, y0 - grow, -1, w + 2 * grow, h + 2 * grow, top + 1, r + grow)
+    _s.cmd.solid.chamfer(body=b, edges=[[x0 + w / 2, y0 - grow, -1]], distance=slide_d + 1, name=_name("chamfer"))
+    return b
+
+
+def leaned(pts):
+    """Polygon pts (its footprint at z = floor_t) swept through z = -1 .. floor_t + 1 along the latch lean."""
+    sections = []
+    for z in (-1, floor_t + 1):
+        s = (z - floor_t) * latch_lean / floor_t
+        sk = _name("sketch")
+        _s.cmd.sketch.create(plane="XY", offset=z, name=sk)
+        _s.cmd.sketch.line(points=[[x + s, y - s] for x, y in pts], closed=True)
+        _s.cmd.sketch.finish()
+        sections.append({"sketch": sk})
+    n = _name("loft")
+    _s.cmd.solid.loft(sections=sections, name=n, body_name=n)
+    return n
+
+
+def rect(x0, y0, w, h):
+    return [(x0, y0), (x0 + w, y0), (x0 + w, y0 + h), (x0, y0 + h)]
 
 
 def rib(x, y, nx, ny, p):
@@ -231,32 +320,39 @@ def rib(x, y, nx, ny, p):
     overhang on the print (the shell prints upside-down)."""
     c = min(p, rib_lead)
     pts = ((-0.2, pcb_z), (p - c, pcb_z), (p, pcb_z + c), (p, pcb_top_z), (0, pcb_top_z + p), (-0.2, pcb_top_z + p))
-    return extrude(Plane((x, y, 0), x_dir=(nx, ny, 0), z_dir=(ny, -nx, 0)) * Polygon(*pts, align=None),
-                   amount=rib_w / 2, both=True)
+    sk = _name("sketch")
+    _s.cmd.sketch.create(plane={"origin": [x, y, 0], "x_dir": [nx, ny, 0], "y_dir": [0, 0, 1]}, name=sk)
+    _s.cmd.sketch.line(points=[list(q) for q in pts], closed=True)
+    _s.cmd.sketch.finish()
+    n = _name("rib")
+    _s.cmd.solid.extrude(sketch=sk, distance=rib_w, direction="symmetric", name=n, body_name=n)
+    return n
 
 
-for y in ribs_side:
-    lid += rib(wall, by(y), 1, 0, clr - board_fit) + rib(wall + inner_w, by(y), -1, 0, clr - board_fit)
-for x in ribs_front:
-    lid += rib(bx(x), wall, 0, 1, clr + ant_wall_clr - board_fit)
-for x in ribs_back:
-    lid += rib(bx(x), wall + inner_h, 0, -1, clr - board_fit)
+def text_line(txt, size, tracking, z0, grow):
+    """Text at the origin, each glyph outline offset by grow, extruded lid_text_depth up from
+    z0. Returns the glyph bodies."""
+    sk = _name("sketch")
+    _s.cmd.sketch.create(plane="XY", offset=z0, name=sk)
+    t = _s.cmd.sketch.text(text=txt, at=[0, 0], font=lid_font, bold=True, height=size, letter_spacing=tracking)
+    if grow:
+        _s.cmd.sketch.offset(curves=t["curves"], distance=grow)
+        _s.cmd.sketch.construction(curves=t["curves"], value=True)
+    _s.cmd.sketch.finish()
+    n = _name("text")
+    return _s.cmd.solid.extrude(sketch=sk, distance=lid_text_depth, name=n, body_name=n)["created_bodies"]
+
+
+# --- Derived positions ---------------------------------------------------------------------------
 # Camera plug opening: body width + clearance, from the board top up
 conn_x0 = bx(conn_c[0]) - conn_w / 2 - conn_clr
 conn_open_w = conn_w + 2 * conn_clr
 conn_open_h = conn_h + conn_clr
-lid -= box(conn_x0, band_y - 1, pcb_top_z - eps, conn_open_w, wall + 2, conn_open_h + eps)
 # Button: U-slot around a tab hinged at its front end, tab thinned from inside, nub under it
 tx, ty = bx(sw_c[0]), by(sw_c[1])
 tab_y0 = ty - (tab_l - tab_tip)
 tab_x0 = tx - tab_w / 2
-tab_sk = rrect(tab_w, tab_l, tab_r, tab_x0, tab_y0) + Pos(tx, tab_y0 + tab_l / 4) * Rectangle(tab_w, tab_l / 2)
-slot_sk = (rrect(tab_w + 2 * tab_slot, tab_l + tab_slot, tab_r + tab_slot, tab_x0 - tab_slot, tab_y0)
-           + Pos(tx, tab_y0 + tab_l / 4) * Rectangle(tab_w + 2 * tab_slot, tab_l / 2))
-lid -= prism(slot_sk - tab_sk, ceiling_z - 1, lid_top_t + 2)
-lid -= prism(tab_sk, ceiling_z - eps, lid_top_t - tab_t + eps)   # thin the tab
 nub_z0 = pcb_top_z + sw_h + nub_gap
-lid += cyl(tx, ty, nub_z0, nub_d, (ceiling_z + lid_top_t - tab_t) - nub_z0 + eps)
 # LED light pipe: collar off the ceiling, stem window through plate + collar, funnel for the head
 lx, ly = bx(led_c[0]), by(led_c[1])
 led_taper = math.degrees(math.atan(led_head_lip / led_head_t))
@@ -266,142 +362,17 @@ pipe_z0 = pcb_top_z + led_pipe_gap
 collar_z = pipe_z0
 collar_d = led_stem_d + led_pipe_clr + 2 * led_collar_w
 check(collar_z - pcb_top_z >= low_part_h + 0.2 - 1e-9, "light-pipe collar sits on D1/R3")
-
-
-def led_head(clr, extra=0.0):
-    """Frustum: stem-window size at z = total_h - led_head_t, growing by the lip to the top."""
-    return extrude(Plane.XY.offset(total_h - led_head_t) * Pos(lx, ly) * Circle((led_stem_d + clr) / 2),
-                   amount=led_head_t + extra, taper=-led_taper)
-
-
-lid += cyl(lx, ly, collar_z, collar_d, ceiling_z - collar_z + eps)
-lid -= cyl(lx, ly, collar_z - eps, led_stem_d + led_pipe_clr, total_h - collar_z + 2 * eps)
-lid -= led_head(led_pipe_clr, eps)
-lightpipe = led_head(0.0) + cyl(lx, ly, pipe_z0, led_stem_d, total_h - led_head_t - pipe_z0 + eps)
-
-
-def grow(f, d):
-    """Offset a glyph face by d (negative shrinks). By hand: build123d 0.11's offset()
-    crashes on glyphs with holes."""
-    g = Face(f.outer_wire().offset_2d(d))
-    for w in f.inner_wires():
-        g = g.cut(Face(w.offset_2d(-d)))
-    return g.faces() if hasattr(g, "faces") else [g]
-
-
-def tracked_text(txt, size, tracking):
-    """Text sketch, each glyph emboldened by lid_text_bold and shifted by `tracking` per
-    glyph (glyphs sorted by X, one face each). The stroke check runs on the raw glyph: OCCT
-    cannot reliably shrink an outline it has just grown."""
-    sk = Text(txt, font=lid_font, font_size=size, font_style=FontStyle.BOLD)
-    glyphs = []
-    for i, f in enumerate(sorted(sk.faces(), key=lambda f: f.center().X)):
-        # every stroke >= lid_text_min_stroke once grown: shrinking the raw glyph by half of
-        # the rest must keep it one face
-        try:
-            n = len(grow(f, -(lid_text_min_stroke / 2 - lid_text_bold)))
-        except Exception:   # the wire collapsed: stroke too thin
-            n = 0
-        check(n == 1, f"'{txt}' has strokes under {lid_text_min_stroke} mm (a glyph -> {n} faces)")
-        glyphs += [Pos(i * tracking, 0) * x for x in grow(f, lid_text_bold)]
-    return Sketch(glyphs)
-
-
-lid_text = None            # the inlay: exactly the pocket volume, printed in filament 2
-if lid_text_show:
-    text_cut = None
-    lines = [tracked_text(*t) for t in lid_texts]
-    heights = [l.bounding_box().size.Y for l in lines]
-    block_h = sum(heights) + lid_text_gap * (len(lines) - 1)
-    band_y0, band_y1 = edge_r, tab_y0 - tab_slot
-    led_seat_r = (led_stem_d + led_pipe_clr) / 2 + led_head_lip
-    y = (band_y0 + ly - led_seat_r) / 2 + block_h / 2      # top of the block
-    for (txt, *_), sk, h in zip(lid_texts, lines, heights):
-        tb = sk.bounding_box()
-        sk = Pos(outer_w / 2 - (tb.min.X + tb.max.X) / 2, y - h - tb.min.Y) * sk
-        tb = sk.bounding_box()
-        check(tb.min.X > edge_r + 1 and tb.max.X < outer_w - edge_r - 1, f"'{txt}' too wide ({tb.size.X:.1f}mm)")
-        check(tb.max.Y < band_y1 - 1, f"'{txt}' hits the button tab")
-        check(tb.min.Y > band_y0 + 0.5, f"'{txt}' runs into the top-edge chamfer")
-        c = prism(sk, total_h - lid_text_depth, lid_text_depth + eps)
-        text_cut = c if text_cut is None else text_cut + c
-        y -= h + lid_text_gap
-    rail_x1 = lx - led_seat_r - lid_rail_gap
-    check(rail_x1 - lid_rail_end > 5, "rail too short")
-    text_cut += box(lid_rail_end, ly - lid_rail_w / 2, total_h - lid_text_depth, rail_x1 - lid_rail_end, lid_rail_w, lid_text_depth + eps)
-    lid_text = lid & text_cut
-    lid -= text_cut
-
-# --- BASE (the sliding floor) -----------------------------------------------------------------
-base = (dovetail(floor_sk, 0, floor_t) + back_band) & envelope
-# Rail under the free board edge, behind the front corner's rounding
-rail = box(wall + slide_gap, wall + inner_r, floor_t - eps,
-           bx(rail_x0) - wall - slide_gap, band_y - wall - inner_r + eps, pcb_z - clip_gap - floor_t + eps)
-base += rail
-# Latch arm: slot along its inner side and behind its free end
-base -= leaned(rrect(latch_slot, latch_l + latch_slot, 0.01, latch_xa - latch_slot, latch_y1 - latch_l)
-               + rrect(outer_w + 3 - latch_xa + latch_slot, latch_slot, 0.01, latch_xa - latch_slot, latch_y1))
-base_slide = base                      # without the catch: what must pass the shell freely
+led_seat_r = (led_stem_d + led_pipe_clr) / 2 + led_head_lip
+rail_x1 = lx - led_seat_r - lid_rail_gap
+check(rail_x1 - lid_rail_end > 5, "rail too short")
+# The floor plate in plan (x0, y0, w, h, r), and its slide path (the same, run out past the back)
+floor_rr = (wall - slide_d, wall - slide_d, inner_w + 2 * slide_d, outer_h - wall + slide_d, inner_r + slide_d)
+slide_rr = (wall - slide_d, wall - slide_d, inner_w + 2 * slide_d, outer_h + 10, inner_r + slide_d)
 _far = latch_xe + latch_p + 1
-latch_catch = (Pos(latch_p, 0, 0) * dovetail(floor_sk, 0, floor_t)) & prism(Polygon(
-    (latch_xa, latch_y0), (latch_xe, latch_y0), (_far, latch_y0 + _far - latch_xe), (_far, latch_y1), (latch_xa, latch_y1),
-    align=None), 0, floor_t)           # 45 deg lead-in ramp at the front, square back face
-base += latch_catch
-# "+" in the floor under the cell
-for dx, dy in ((cell_mark_l, cell_mark_w), (cell_mark_w, cell_mark_l)):
-    base -= box(bx(cell_c[0]) - dx / 2, by(cell_c[1]) - dy / 2, floor_t - cell_mark_d, dx, dy, cell_mark_d + eps)
-
-# --- Assertions --------------------------------------------------------------------------------
-for name, p in (("base", base), ("lid", lid), ("lightpipe", lightpipe)):
-    check(p.is_valid, f"{name}: invalid solid")
-    check(len(p.solids()) == 1, f"{name}: {len(p.solids())} separate bodies, something floats")
-lb = lid.bounding_box()
-check(abs(lb.size.X - outer_w) < 1e-3 and abs(lb.size.Y - outer_h) < 1e-3, "lid X/Y")
-check(abs(lb.min.Z) < 1e-3 and abs(lb.max.Z - total_h) < 1e-3, "lid Z")
-bb = base.bounding_box()
-check(abs(bb.min.Z) < 1e-3 and abs(bb.max.Z - (pcb_z - clip_gap)) < 1e-3 and abs(bb.max.Y - outer_h) < 1e-3, "base")
-if lid_text is not None:
-    check(lid_text.is_valid and lid_text.volume > 1e-3, "lid text inlay: empty or invalid")
-    tb = lid_text.bounding_box()
-    check(abs(tb.max.Z - total_h) < 1e-3 and tb.min.Z > total_h - lid_text_depth - 1e-3, "inlay not in the pocket")
-    check((lid & lid_text).volume < 1e-6, "inlay overlaps the lid")
-
-
-def _open(solid, probe, what):
-    v = (solid & probe).volume
-    check(v < 1e-6, f"{what} blocked (probe volume {v:.3f})")
-
-
-def _clear(solid, keep, what):
-    v = (solid & keep).volume
-    check(v < 1e-6, f"{what} collides (volume {v:.3f})")
-
-
-# Keepouts: the board itself, the cell + clip below it, the parts above it
-board_keep = prism(board_sk, pcb_z + eps, pcb_t - 2 * eps)
-under_keep = (cyl(bx(cell_c[0]), by(cell_c[1]), pcb_z - cell_t - 0.1, cell_d + 1.0, cell_t + 0.1 - eps)
-              + box(bx(cell_c[0]) - clip_l / 2 - 0.3, by(cell_c[1]) - clip_w / 2 - 0.3, pcb_z - clip_h + eps,
-                    clip_l + 0.6, clip_w + 0.6, clip_strap_h)
-              + box(bx(cell_c[0]) - clip_l / 2 - 0.3, by(cell_c[1]) - clip_leg_w / 2 - 0.3, pcb_z - clip_h + eps,
-                    clip_l + 0.6, clip_leg_w + 0.6, clip_h - 2 * eps))
-_clear(base + lid, board_keep, "board")
-# The ribs hold the board to board_fit each way, and no tighter
-for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-    _clear(lid, Pos(dx * (board_fit - 0.03), dy * (board_fit - 0.03), 0) * board_keep, "rib tighter than board_fit")
-    check((lid & Pos(dx * (board_fit + 0.1), dy * (board_fit + 0.1), 0) * board_keep).volume > 1e-3,
-          f"board free to move more than board_fit toward ({dx}, {dy})")
-check(min(ribs_front) >= module[2] + 2, "front rib in front of the antenna")
-_clear(base + lid, under_keep, "cell + clip")
-_clear(lid, box(bx(module[2]), by(module[1]), pcb_top_z, module[2] - module[0], module[3] - module[1], module[4] + 0.3), "module")
-_clear(lid, box(bx(conn_c[0]) - conn_w / 2 - 0.3, by(conn_c[1]) - 2.5, pcb_top_z, conn_w + 0.6, 2.5 + conn_mouth + clr + 1, conn_h + 0.3), "connector")
-_clear(lid, cyl(bx(led_c[0]), by(led_c[1]), pcb_top_z, 2.4, 0.9), "LED")
-_clear(lid, cyl(bx(sw_c[0]), by(sw_c[1]), pcb_top_z, 3.6, sw_h + 0.1), "switch")
-# the whole board top stays free up to the tallest part, except under the bosses and the nub
-_free = prism(board_sk, pcb_top_z, max_part_h - eps) - cyl(tx, ty, pcb_top_z, nub_d + 0.5, max_part_h)
-for cx, cy, d in bosses:
-    _free -= cyl(bx(cx), by(cy), pcb_top_z - 1, d + 0.2, max_part_h + 2)
-_free -= cyl(lx, ly, pcb_top_z - 1, collar_d + 0.2, max_part_h + 2)
-_clear(lid, _free, "parts under the lid")
+catch_pts = [(latch_xa, latch_y0), (latch_xe, latch_y0), (_far, latch_y0 + _far - latch_xe), (_far, latch_y1), (latch_xa, latch_y1)]
+# Latch arm: slot along its inner side and behind its free end
+latch_slot_pts = [(latch_xa - latch_slot, latch_y1 - latch_l), (latch_xa, latch_y1 - latch_l), (latch_xa, latch_y1),
+                  (outer_w + 3, latch_y1), (outer_w + 3, latch_y1 + latch_slot), (latch_xa - latch_slot, latch_y1 + latch_slot)]
 # Bosses press on bare board: clear of every top-side part (KiCad footprint bboxes, board coords)
 top_parts = {"U1": (0.78, 0.17, 13.22, 17.32), "U2": (16.68, 5.67, 21.0, 14.32), "U3": (21.07, 5.67, 25.4, 14.32),
              "R1": (18.85, 3.43, 20.89, 4.57), "R2": (22.82, 3.43, 24.86, 4.57), "R3": (16.83, 24.38, 17.97, 26.42),
@@ -426,71 +397,215 @@ for ref, c in (("J1", conn_c), ("J2", swd_c)):
 for ref, bb in _tall.items():
     gap = plan_gap(*led_c, collar_d, *bb)
     check(gap >= 0.2, f"light-pipe collar within {gap:.2f} mm of {ref}")
+check(min(ribs_front) >= module[2] + 2, "front rib in front of the antenna")
 # J1 sits at board x 23.6, right of centre in KiCad: seen from above with the antenna at the
 # front it is on the left. Catches a board mapped without the mirror.
 check(conn_x0 + conn_open_w / 2 < outer_w / 2, "camera plug opening not on the left: board mirrored?")
 # Button tab: the tip ends over the cavity (no wall under it to bottom out on), the nub sits on the tab
 check(tab_y0 + tab_l <= by(board_h + clr) - 0.3, "button tab tip over the wall")
 check(ty + nub_d / 2 <= tab_y0 + tab_l - 0.2, "nub overhangs the tab tip")
-# Openings break through
-_open(lid, box(conn_x0 + 0.2, band_y - 0.5, pcb_top_z + 0.1, conn_open_w - 0.4, wall + 1, conn_open_h - 0.3), "plug opening")
-_open(lid, cyl(lx, ly, collar_z - 0.5, led_stem_d + led_pipe_clr - 0.1, total_h - collar_z + 1), "light-pipe window")
-_clear(lid, lightpipe, "light pipe")
-_open(lid, box(tab_x0 + tab_r, tab_y0 + tab_l + 0.1, ceiling_z - 0.5, tab_w - 2 * tab_r, tab_slot - 0.2, lid_top_t + 1), "button slot")
-for x0 in (tab_x0 - tab_slot + 0.1, tab_x0 + tab_w + 0.1):
-    _open(lid, box(x0, tab_y0 + 0.1, ceiling_z - 0.5, tab_slot - 0.2, tab_l - tab_r, lid_top_t + 1), "button slot side")
-_clear(base, lid, "lid")
-_open(base, box(bx(cell_c[0]) - cell_mark_l / 2 + 0.1, by(cell_c[1]) - cell_mark_w / 2 + 0.1, floor_t - cell_mark_d + 0.05,
-                cell_mark_l - 0.2, cell_mark_w - 0.2, cell_mark_d), "+ mark in the floor")
-# The board goes into the shell from below, up to the bosses
-_open(lid, prism(board_sk, -1, pcb_top_z + 1 - eps), "board's way in from below")
-# The floor slides out backwards: past the shell, and under the board, cell and clip
-for d in (0.5, 1, 2, 4, 8, 14, 20, outer_h):
-    moved = Pos(0, d, 0) * base_slide
-    _clear(lid, moved, f"floor slid back {d} mm")
-    _clear(board_keep + under_keep, moved, f"floor slid back {d} mm, under the board")
-# Latch: the catch hits the window's back face on a pull, rides in the wall until the window
-# (the arm bends), and its outer face shows in the window for a fingernail
-check((lid & Pos(0, slide_gap + 0.1, 0) * latch_catch).volume > 1e-3, "latch catch does not hold against a pull")
-check((lid & Pos(0, latch_catch_l + 2 * slide_gap + 0.5, 0) * latch_catch).volume > 1e-3, "latch catch does not bend the arm")
-_clear(base, leaned(rrect(latch_slot - 2 * eps, latch_l - 0.5, 0.01, latch_xa - latch_slot + eps, latch_y1 - latch_l + 0.5)), "latch slot")
-_clear(base, leaned(rrect(outer_w - latch_xa, latch_slot - 2 * eps, 0.01, latch_xa + 0.1, latch_y1 + eps)), "latch end slot")
-# ...but closed when seen straight from below: a column through the slot's top footprint hits plastic
-for x, y in ((latch_xa - latch_slot / 2, latch_y1 - latch_l / 2), (latch_xa - latch_slot / 2, latch_y1 + latch_slot / 2),
-             (outer_w - wall - 0.5, latch_y1 + latch_slot / 2)):
-    check((base & box(x - 0.05, y - 0.05, 0, 0.1, 0.1, floor_t)).volume > 1e-4, f"floor see-through at the latch slot ({x:.1f}, {y:.1f})")
-_open(lid, box(latch_xe + latch_p + 0.1, latch_y0 + latch_p + 0.1, 0.2, outer_w, latch_y1 - latch_y0 - latch_p - 0.2, floor_t - 0.2), "latch window")
-# The floor holds the board: the rail top and the plate top clip_gap under board and strap
-_rail_top = box(wall + slide_gap + 0.1, by(5), pcb_z - clip_gap - 0.05, bx(rail_x0) - wall - slide_gap - 0.2, board_h - 10, 0.05 - eps)
-check((base & _rail_top).volume > 0.9 * _rail_top.volume, "rail does not reach under the board")
 check(abs(pcb_z - clip_h - clip_gap - floor_t) < 1e-6, "floor not under the clip strap")
 check(bx(rail_x0) - (wall + clr) >= 1.0, "rail reaches less than 1 mm under the board")
-# With the floor out the cell slides out of the clip backwards (it needs 14.5 mm to clear the strap)
-_cx, _cy, _cz0 = bx(cell_c[0]), by(cell_c[1]), pcb_z - cell_t - 0.1
-_open(lid, cyl(_cx, _cy, _cz0, cell_d, cell_t) + box(_cx - cell_d / 2, _cy, _cz0, cell_d, outer_h - _cy + 1, cell_t), "cell exit (floor out)")
+
+
+def build(session):
+    """Build lid, base, light pipe and lid text into the session's design and run the checks.
+    Returns the body names by part."""
+    global _s, _temp, _sketches
+    _s, _temp, _sketches = session, None, []
+
+    # --- LID (the shell) -------------------------------------------------------------------------
+    lid = envelope()
+    cut(lid,
+        box(-1, band_y - slide_gap, -1, outer_w + 2, wall + 2, pcb_z + 1),          # the back band's place
+        rbox(wall, wall, -1, inner_w, inner_h, ceiling_z + 1, inner_r),              # cavity, open at the bottom
+        box(wall, wall + inner_r, -1, inner_w, outer_h, pcb_z + 1),                 # square back corners below the board: the rail's way out
+        dovetail(*slide_rr, slide_gap, floor_t + slide_gap),                         # floor grooves
+        box(outer_w - wall, latch_y0 - slide_gap, -1, wall + 1, latch_catch_l + 2 * slide_gap, floor_t + slide_gap + 1))   # latch window
+    join(lid, *[cyl(bx(cx), by(cy), pcb_top_z, d, ceiling_z - pcb_top_z + eps) for cx, cy, d in bosses])
+    ribs = ([rib(wall, by(y), 1, 0, clr - board_fit) for y in ribs_side]
+            + [rib(wall + inner_w, by(y), -1, 0, clr - board_fit) for y in ribs_side]
+            + [rib(bx(x), wall, 0, 1, clr + ant_wall_clr - board_fit) for x in ribs_front]
+            + [rib(bx(x), wall + inner_h, 0, -1, clr - board_fit) for x in ribs_back])
+    join(lid, *ribs)
+    cut(lid, box(conn_x0, band_y - 1, pcb_top_z - eps, conn_open_w, wall + 2, conn_open_h + eps))
+    slot = rbox(tab_x0 - tab_slot, tab_y0, ceiling_z - 1, tab_w + 2 * tab_slot, tab_l + tab_slot, lid_top_t + 2, tab_r + tab_slot, True)
+    cut(slot, rbox(tab_x0, tab_y0, ceiling_z - 1, tab_w, tab_l, lid_top_t + 2, tab_r, True))
+    cut(lid, slot)
+    cut(lid, rbox(tab_x0, tab_y0, ceiling_z - eps, tab_w, tab_l, lid_top_t - tab_t + eps, tab_r, True))   # thin the tab
+    join(lid, cyl(tx, ty, nub_z0, nub_d, (ceiling_z + lid_top_t - tab_t) - nub_z0 + eps))
+    join(lid, cyl(lx, ly, collar_z, collar_d, ceiling_z - collar_z + eps))
+    head_d = led_stem_d + led_pipe_clr
+    cut(lid, cyl(lx, ly, collar_z - eps, head_d, total_h - collar_z + 2 * eps),
+        cone(lx, ly, total_h - led_head_t, head_d, head_d + 2 * led_head_lip * (led_head_t + eps) / led_head_t, led_head_t + eps))
+    pipe = join(cone(lx, ly, total_h - led_head_t, led_stem_d, led_stem_d + 2 * led_head_lip, led_head_t),
+                cyl(lx, ly, pipe_z0, led_stem_d, total_h - led_head_t - pipe_z0 + eps))
+
+    lid_text = None            # the inlay: exactly the pocket volume, printed in filament 2
+    if lid_text_show:
+        z0 = total_h - lid_text_depth
+        lines = [text_line(*t, z0, lid_text_bold) for t in lid_texts]
+        boxes = [bbox(*l) for l in lines]
+        block_h = sum(b[1][1] - b[0][1] for b in boxes) + lid_text_gap * (len(lines) - 1)
+        band_y0, band_y1 = edge_r, tab_y0 - tab_slot
+        y = (band_y0 + ly - led_seat_r) / 2 + block_h / 2      # top of the block
+        for (txt, *_), l, (lo, hi) in zip(lid_texts, lines, boxes):
+            dx, dy = outer_w / 2 - (lo[0] + hi[0]) / 2, y - hi[1]
+            _s.cmd.solid.move(bodies=l, translate=[dx, dy, 0], name=_name("move"))
+            check(lo[0] + dx > edge_r + 1 and hi[0] + dx < outer_w - edge_r - 1, f"'{txt}' too wide ({hi[0] - lo[0]:.1f}mm)")
+            check(hi[1] + dy < band_y1 - 1, f"'{txt}' hits the button tab")
+            check(lo[1] + dy > band_y0 + 0.5, f"'{txt}' runs into the top-edge chamfer")
+            y -= hi[1] - lo[1] + lid_text_gap
+        rail = box(lid_rail_end, ly - lid_rail_w / 2, z0, rail_x1 - lid_rail_end, lid_rail_w, lid_text_depth)
+        lid_text = join(rail, *[b for l in lines for b in l])
+        cut(lid, lid_text, keep=True)
+
+    # --- BASE (the sliding floor) -----------------------------------------------------------------
+    base = join(dovetail(*floor_rr, 0, floor_t), box(-1, band_y, -1, outer_w + 2, wall + 2, pcb_z - slide_gap + 1))
+    intersect(base, envelope())
+    # Rail under the free board edge, behind the front corner's rounding
+    join(base, box(wall + slide_gap, wall + inner_r, floor_t - eps,
+                   bx(rail_x0) - wall - slide_gap, band_y - wall - inner_r + eps, pcb_z - clip_gap - floor_t + eps))
+    cut(base, leaned(latch_slot_pts))
+    _temp = []
+    base_slide = moved(base)               # without the catch: what must pass the shell freely
+    _temp = None
+    fx0, fy0, fw, fh, fr = floor_rr
+    catch = intersect(dovetail(fx0 + latch_p, fy0, fw, fh, fr, 0, floor_t), prism(catch_pts, 0, floor_t))   # 45 deg lead-in ramp at the front, square back face
+    _temp = []
+    latch_catch = moved(catch)
+    _temp = None
+    join(base, catch)
+    # "+" in the floor under the cell
+    for dx, dy in ((cell_mark_l, cell_mark_w), (cell_mark_w, cell_mark_l)):
+        cut(base, box(bx(cell_c[0]) - dx / 2, by(cell_c[1]) - dy / 2, floor_t - cell_mark_d, dx, dy, cell_mark_d + eps))
+
+    for b, n in ((lid, "Lid"), (base, "Base"), (pipe, "Lightpipe"), (lid_text, "LidText")):
+        if b:
+            _s.cmd.body.rename(body=b, name=n)
+    lid, base, pipe = "Lid", "Base", "Lightpipe"
+    lid_text = lid_text and "LidText"
+
+    # --- Assertions --------------------------------------------------------------------------------
+    _temp = []
+    parts = [p for p in (lid, base, pipe, lid_text) if p]
+    bodies = {b["name"]: b for b in _s.measure()["bodies"]}
+    check(set(bodies) == set(parts) | {base_slide, latch_catch}, f"bodies {sorted(bodies)}: something floats or split")
+    for p in parts:
+        check(bodies[p]["closed"], f"{p}: not a closed solid")
+    lb = bodies[lid]["bbox"]
+    check(abs(lb["max"][0] - lb["min"][0] - outer_w) < 1e-3 and abs(lb["max"][1] - lb["min"][1] - outer_h) < 1e-3, "lid X/Y")
+    check(abs(lb["min"][2]) < 1e-3 and abs(lb["max"][2] - total_h) < 1e-3, "lid Z")
+    bb = bodies[base]["bbox"]
+    check(abs(bb["min"][2]) < 1e-3 and abs(bb["max"][2] - (pcb_z - clip_gap)) < 1e-3 and abs(bb["max"][1] - outer_h) < 1e-3, "base")
+    if lid_text:
+        tb = bodies[lid_text]["bbox"]
+        check(bodies[lid_text]["volume_mm3"] > 1e-3, "lid text inlay empty")
+        check(abs(tb["max"][2] - total_h) < 1e-3 and tb["min"][2] > total_h - lid_text_depth - 1e-3, "inlay not in the pocket")
+        _clear(lid, lid_text, "inlay in the lid")
+        # every stroke >= lid_text_min_stroke once grown: the raw glyphs shrunk by half of the
+        # rest must keep one body each
+        for t in lid_texts:
+            n_raw = len(text_line(*t, -20, 0))
+            try:
+                n_thin = len(text_line(*t, -30, -(lid_text_min_stroke / 2 - lid_text_bold)))
+            except sc.SolidCraftError:   # the outline collapsed: stroke too thin
+                n_thin = 0
+            check(n_thin == n_raw, f"'{t[0]}' has strokes under {lid_text_min_stroke} mm ({n_raw} glyphs -> {n_thin})")
+
+    # Keepouts: the board itself, the cell + clip below it, the parts above it
+    board_rr = (bx(board_w), by(0), board_w, board_h, board_r)
+    board_keep = rbox(*board_rr[:2], pcb_z + eps, *board_rr[2:4], pcb_t - 2 * eps, board_r)
+    under_keep = join(cyl(bx(cell_c[0]), by(cell_c[1]), pcb_z - cell_t - 0.1, cell_d + 1.0, cell_t + 0.1 - eps),
+                      box(bx(cell_c[0]) - clip_l / 2 - 0.3, by(cell_c[1]) - clip_w / 2 - 0.3, pcb_z - clip_h + eps,
+                          clip_l + 0.6, clip_w + 0.6, clip_strap_h),
+                      box(bx(cell_c[0]) - clip_l / 2 - 0.3, by(cell_c[1]) - clip_leg_w / 2 - 0.3, pcb_z - clip_h + eps,
+                          clip_l + 0.6, clip_leg_w + 0.6, clip_h - 2 * eps))
+    for p in (base, lid):
+        _clear(p, board_keep, "board")
+        _clear(p, under_keep, "cell + clip")
+    # The ribs hold the board to board_fit each way, and no tighter
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        _clear(lid, moved(board_keep, dx * (board_fit - 0.03), dy * (board_fit - 0.03)), "rib tighter than board_fit")
+        check(overlap(lid, moved(board_keep, dx * (board_fit + 0.1), dy * (board_fit + 0.1))) > 1e-3,
+              f"board free to move more than board_fit toward ({dx}, {dy})")
+    _clear(lid, box(bx(module[2]), by(module[1]), pcb_top_z, module[2] - module[0], module[3] - module[1], module[4] + 0.3), "module")
+    _clear(lid, box(bx(conn_c[0]) - conn_w / 2 - 0.3, by(conn_c[1]) - 2.5, pcb_top_z, conn_w + 0.6, 2.5 + conn_mouth + clr + 1, conn_h + 0.3), "connector")
+    _clear(lid, cyl(bx(led_c[0]), by(led_c[1]), pcb_top_z, 2.4, 0.9), "LED")
+    _clear(lid, cyl(bx(sw_c[0]), by(sw_c[1]), pcb_top_z, 3.6, sw_h + 0.1), "switch")
+    # the whole board top stays free up to the tallest part, except under the bosses and the nub
+    free = rbox(*board_rr[:2], pcb_top_z, *board_rr[2:4], max_part_h - eps, board_r)
+    cut(free, cyl(tx, ty, pcb_top_z - 1, nub_d + 0.5, max_part_h + 2),
+        cyl(lx, ly, pcb_top_z - 1, collar_d + 0.2, max_part_h + 2),
+        *[cyl(bx(cx), by(cy), pcb_top_z - 1, d + 0.2, max_part_h + 2) for cx, cy, d in bosses])
+    _clear(lid, free, "parts under the lid")
+    # Openings break through
+    _open(lid, box(conn_x0 + 0.2, band_y - 0.5, pcb_top_z + 0.1, conn_open_w - 0.4, wall + 1, conn_open_h - 0.3), "plug opening")
+    _open(lid, cyl(lx, ly, collar_z - 0.5, led_stem_d + led_pipe_clr - 0.1, total_h - collar_z + 1), "light-pipe window")
+    _clear(lid, pipe, "light pipe")
+    _open(lid, box(tab_x0 + tab_r, tab_y0 + tab_l + 0.1, ceiling_z - 0.5, tab_w - 2 * tab_r, tab_slot - 0.2, lid_top_t + 1), "button slot")
+    for x0 in (tab_x0 - tab_slot + 0.1, tab_x0 + tab_w + 0.1):
+        _open(lid, box(x0, tab_y0 + 0.1, ceiling_z - 0.5, tab_slot - 0.2, tab_l - tab_r, lid_top_t + 1), "button slot side")
+    _clear(base, lid, "lid")
+    _open(base, box(bx(cell_c[0]) - cell_mark_l / 2 + 0.1, by(cell_c[1]) - cell_mark_w / 2 + 0.1, floor_t - cell_mark_d + 0.05,
+                    cell_mark_l - 0.2, cell_mark_w - 0.2, cell_mark_d), "+ mark in the floor")
+    # The board goes into the shell from below, up to the bosses
+    _open(lid, rbox(*board_rr[:2], -1, *board_rr[2:4], pcb_top_z + 1 - eps, board_r), "board's way in from below")
+    # The floor slides out backwards: past the shell, and under the board, cell and clip
+    for dy in (0.5, 1, 2, 4, 8, 14, 20, outer_h):
+        m = moved(base_slide, 0, dy)
+        _clear(lid, m, f"floor slid back {dy} mm")
+        _clear(board_keep, m, f"floor slid back {dy} mm, under the board")
+        _clear(under_keep, m, f"floor slid back {dy} mm, under the cell")
+    # Latch: the catch hits the window's back face on a pull, rides in the wall until the window
+    # (the arm bends), and its outer face shows in the window for a fingernail
+    check(overlap(lid, moved(latch_catch, 0, slide_gap + 0.1)) > 1e-3, "latch catch does not hold against a pull")
+    check(overlap(lid, moved(latch_catch, 0, latch_catch_l + 2 * slide_gap + 0.5)) > 1e-3, "latch catch does not bend the arm")
+    _clear(base, leaned(rect(latch_xa - latch_slot + eps, latch_y1 - latch_l + 0.5, latch_slot - 2 * eps, latch_l - 0.5)), "latch slot")
+    _clear(base, leaned(rect(latch_xa + 0.1, latch_y1 + eps, outer_w - latch_xa, latch_slot - 2 * eps)), "latch end slot")
+    # ...but closed when seen straight from below: a column through the slot's top footprint hits plastic
+    for x, y in ((latch_xa - latch_slot / 2, latch_y1 - latch_l / 2), (latch_xa - latch_slot / 2, latch_y1 + latch_slot / 2),
+                 (outer_w - wall - 0.5, latch_y1 + latch_slot / 2)):
+        check(overlap(base, box(x - 0.05, y - 0.05, 0, 0.1, 0.1, floor_t)) > 1e-4, f"floor see-through at the latch slot ({x:.1f}, {y:.1f})")
+    _open(lid, box(latch_xe + latch_p + 0.1, latch_y0 + latch_p + 0.1, 0.2, outer_w, latch_y1 - latch_y0 - latch_p - 0.2, floor_t - 0.2), "latch window")
+    # The floor holds the board: the rail top and the plate top clip_gap under board and strap
+    rail_top = box(wall + slide_gap + 0.1, by(5), pcb_z - clip_gap - 0.05, bx(rail_x0) - wall - slide_gap - 0.2, board_h - 10, 0.05 - eps)
+    check(overlap(base, rail_top) > 0.9 * volume(rail_top), "rail does not reach under the board")
+    # With the floor out the cell slides out of the clip backwards (it needs 14.5 mm to clear the strap)
+    _cx, _cy, _cz0 = bx(cell_c[0]), by(cell_c[1]), pcb_z - cell_t - 0.1
+    _open(lid, join(cyl(_cx, _cy, _cz0, cell_d, cell_t), box(_cx - cell_d / 2, _cy, _cz0, cell_d, outer_h - _cy + 1, cell_t)), "cell exit (floor out)")
+
+    _s.cmd.timeline.delete(features=_temp + [base_slide, latch_catch])
+    _temp = None
+    _s.cmd.browser.visibility(visible=False, items=_sketches)
+    for p, colour, opacity in ((lid, "#3a3a3c", 1), (base, "#3a3a3c", 1), (pipe, "#f2f2f2", 0.6), (lid_text, "#e8e2d4", 1)):
+        if p:
+            _s.cmd.appearance.assign(bodies=[p], color=colour, opacity=opacity)
+    return {"lid": lid, "base": base, "lightpipe": pipe, "lid_text": lid_text}
+
 
 # --- Export -------------------------------------------------------------------------------------
 if __name__ == "__main__":
-    out = Path(os.environ.get("OUTDIR", Path(__file__).resolve().parent / "stl"))
+    here = Path(__file__).resolve().parent
+    out = Path(os.environ.get("OUTDIR", here / "stl")).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    parts = [("openrz67-nrf-base", base), ("openrz67-nrf-lid", lid), ("openrz67-nrf-lightpipe", lightpipe)]
-    stale = out / "openrz67-nrf-lid-text.stl"
-    if lid_text is not None:
-        # the boolean hands back the glyph solids in a different order on every run; a fixed
-        # order keeps the tracked STL byte-identical when nothing changed
-        def _corner(s):
-            b = s.bounding_box()
-            return (round(b.min.X, 3), round(b.min.Y, 3), round(b.max.X, 3), round(b.max.Y, 3))
-        parts.append(("openrz67-nrf-lid-text", Compound(sorted(lid_text.solids(), key=_corner))))
-    elif stale.exists():
-        stale.unlink()     # make_3mf.py would otherwise add an old inlay
-    if os.environ.get("SLIDE_TEST", "false") == "true":
-        # back end of both parts from the latch root: band, latch and grooves, the shell cut off above the plug opening
-        _y = latch_y1 - latch_l - 1
-        crop = box(-1, _y, -1, outer_w + 2, outer_h - _y + 1, pcb_top_z + conn_open_h + 2)
-        parts += [("openrz67-nrf-slidetest-base", base & crop), ("openrz67-nrf-slidetest-lid", lid & crop)]
-    for name, p in parts:
-        export_stl(p, str(out / f"{name}.stl"), ascii_format=True)
-        b = p.bounding_box()
-        print(f"{name}: {b.size.X:.2f} x {b.size.Y:.2f} x {b.size.Z:.2f} mm, {p.volume / 1000:.2f} cm3")
+    with sc.session() as s:
+        p = build(s)
+        parts = [("openrz67-nrf-base", p["base"]), ("openrz67-nrf-lid", p["lid"]), ("openrz67-nrf-lightpipe", p["lightpipe"])]
+        stale = out / "openrz67-nrf-lid-text.stl"
+        if p["lid_text"]:
+            parts.append(("openrz67-nrf-lid-text", p["lid_text"]))
+        elif stale.exists():
+            stale.unlink()     # make_3mf.py would otherwise add an old inlay
+        s.cmd.file.save(path=str(here / "openrz67-nrf-case.sc"))
+        if os.environ.get("SLIDE_TEST", "false") == "true":
+            # back end of both parts from the latch root: band, latch and grooves, the shell cut off above the plug opening
+            _y = latch_y1 - latch_l - 1
+            for name, b in (("openrz67-nrf-slidetest-base", p["base"]), ("openrz67-nrf-slidetest-lid", p["lid"])):
+                parts.append((name, intersect(moved(b), box(-1, _y, -1, outer_w + 2, outer_h - _y + 1, pcb_top_z + conn_open_h + 2))))
+        bodies = {b["name"]: b for b in s.measure()["bodies"]}
+        for name, b in parts:
+            s.cmd.file.export_stl(path=str(out / f"{name}.stl"), bodies=[b], ascii=True)
+            lo, hi = bodies[b]["bbox"]["min"], bodies[b]["bbox"]["max"]
+            print(f"{name}: {hi[0] - lo[0]:.2f} x {hi[1] - lo[1]:.2f} x {hi[2] - lo[2]:.2f} mm, {bodies[b]['volume_mm3'] / 1000:.2f} cm3")
     print(f"outer {outer_w:.1f} x {outer_h:.1f} x {total_h:.1f} mm; STLs in {out}")

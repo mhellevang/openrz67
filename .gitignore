@@ -53,6 +53,8 @@ __pycache__/
 # Generert slicer-prosjekt fra case/export.sh (bygges fra qidi-template.3mf)
 case/openrz67-nrf-case.3mf
 case/view/
+# SolidCraft design written by case/openrz67_nrf_case.py
+case/openrz67-nrf-case.sc
 
 # Blender scene, written by docs/render/render.sh with SAVE_BLEND=1
 *.blend

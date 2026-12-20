@@ -63,7 +63,7 @@ after about 60 seconds.
 ```
 openrz67/
 ├── kicad/        # the board, generated from tools/design.py; fab files in out/
-├── case/         # 3D-printed case (build123d), shell + sliding floor + light pipe; STLs in stl/
+├── case/         # 3D-printed case (SolidCraft), shell + sliding floor + light pipe; STLs in stl/
 ├── firmware/     # Zephyr application for the nRF54L15
 └── docs/
     ├── build-guide.md
